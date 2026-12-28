@@ -1,6 +1,8 @@
-// Главный контроллер тренажёра по психологии развития и возрастной психологии
+// Главный мультипредметный контроллер тренажёра:
+// 1) Возрастная психология (О. В. Гавриченко)
+// 2) Психофизиология (Ю. И. Александров, 4-е изд., 2014) + встроенный конспект 14 билетов
 
-import { ALL_QUESTIONS, MODULES } from './data/index.js';
+import { SUBJECTS } from './subjects.js';
 import {
   loadState,
   saveState,
@@ -13,6 +15,7 @@ import {
   finishSessionHistory,
   toggleBookmark
 } from './engine.js';
+import { renderReaderView } from './ui-reader.js';
 import { renderStudyView, renderCardsView } from './ui-study.js';
 import { renderProgressView } from './ui-progress.js';
 
@@ -33,9 +36,10 @@ function formatClock(sec) {
 const ANGLE_LABELS = {
   direct: 'Теория',
   reverse: 'Узнай по описанию',
-  case: 'Кейс / пример',
-  trap: 'Ловушка / проверка',
+  case: 'Кейс / опыт',
+  trap: 'Ловушка / блиц',
   compare: 'Сравнение',
+  multi: 'Множественный выбор',
   order: 'Последовательность',
   match: 'Сопоставление'
 };
@@ -43,39 +47,67 @@ const ANGLE_LABELS = {
 const TYPE_LABELS = {
   single: 'Один верный ответ',
   multi: 'Несколько ответов',
-  tf: 'Верно или неверно',
+  tf: 'Блиц: Верно / Неверно',
   order: 'Расставьте порядок',
   match: 'Сопоставьте 4 пары'
 };
 
 const PAIR_LETTERS = ['A', 'B', 'C', 'D'];
+const GLOBAL_THEME_KEY = 'exam_trainer_theme_v1';
+const LAST_SUBJECT_KEY = 'exam_trainer_subject_v1';
 
-let state = loadState();
-let activeTab = 'trainer'; // 'trainer' | 'study' | 'cards' | 'progress'
-let activeSession = null;  // { ..., currentIndex, answers: [], elapsedSec, finished }
+function detectInitialSubject() {
+  const hash = (window.location.hash || '').replace(/^#/, '').trim();
+  const params = new URLSearchParams(window.location.search);
+  const qSub = params.get('subject');
+  if (qSub && SUBJECTS[qSub]) return SUBJECTS[qSub];
+  if (hash && SUBJECTS[hash]) return SUBJECTS[hash];
+  try {
+    const saved = localStorage.getItem(LAST_SUBJECT_KEY);
+    if (saved && SUBJECTS[saved]) return SUBJECTS[saved];
+  } catch { /* ignore */ }
+  return SUBJECTS['dev-psych'];
+}
+
+let activeSubject = detectInitialSubject();
+let state = loadState(activeSubject);
+let activeTab = 'trainer'; // 'trainer' | 'reader' | 'study' | 'cards' | 'progress'
+let activeSession = null;
 let timerInterval = null;
 
-const uiState = {
-  builderScope: 'all',     // 'all' | 'lecture' | 'extra'
-  builderMode: 'study',    // 'study' | 'exam'
-  builderCount: 20,
-  builderIncludeMatch: true,
-  builderModules: MODULES.map(m => m.id),
-  summaryFilter: 'all',    // 'all' | 'wrong' | 'bookmarked'
-  studySubtab: 'traps',
-  studyQuery: '',
-  cardFilter: 'all',
-  cardOnlyUnknown: false,
-  cardIndex: 0,
-  cardFlipped: false
-};
+function createUiStateForSubject(subj) {
+  return {
+    builderScope: 'all',
+    builderFormat: 'all', // 'all' | 'tf' | 'choice' | 'order'
+    builderMode: 'study',
+    builderCount: 20,
+    builderIncludeMatch: true,
+    builderModules: subj.modules.map(m => m.id),
+    summaryFilter: 'all',
+    studySubtab: 'traps',
+    studyQuery: '',
+    cardFilter: 'all',
+    cardOnlyUnknown: false,
+    cardIndex: 0,
+    cardFlipped: false,
+    cardOrder: null,
+    cardDeckSig: null,
+    readerTicketNum: 1,
+    readerShowAll: false,
+    readerQuery: ''
+  };
+}
 
-// Текущее состояние незафиксированного ответа на экране вопроса
+let uiState = createUiStateForSubject(activeSubject);
 let draftAnswer = null;
 
 const root = document.getElementById('app-root');
 const headerMasteryText = document.getElementById('header-mastery-text');
 const toastContainer = document.getElementById('toast-container');
+const brandTitleEl = document.getElementById('brand-title');
+const brandSubEl = document.getElementById('brand-sub');
+const footerTextEl = document.getElementById('footer-subject-text');
+const navReaderBtn = document.getElementById('nav-tab-reader');
 
 function showToast(msg) {
   const el = document.createElement('div');
@@ -85,15 +117,67 @@ function showToast(msg) {
   setTimeout(() => el.remove(), 2600);
 }
 
+function getEffectiveTheme() {
+  try {
+    const saved = localStorage.getItem(GLOBAL_THEME_KEY) || state.theme;
+    if (saved) return saved;
+  } catch { /* ignore */ }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
 function applyTheme(theme) {
-  const effective = theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const effective = theme || getEffectiveTheme();
   document.documentElement.setAttribute('data-theme', effective);
+  document.documentElement.setAttribute('data-subject', activeSubject.id);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', effective === 'dark' ? '#131715' : '#1F6B54');
+  if (meta) meta.setAttribute('content', effective === 'dark' ? '#131715' : (activeSubject.id === 'psychophysiology' ? '#254C73' : '#1F6B54'));
+}
+
+function syncSubjectChrome() {
+  document.title = activeSubject.pageTitle;
+  document.documentElement.setAttribute('data-subject', activeSubject.id);
+  if (brandTitleEl) brandTitleEl.textContent = activeSubject.brandTitle;
+  if (brandSubEl) brandSubEl.textContent = activeSubject.brandSub;
+  if (footerTextEl) footerTextEl.textContent = activeSubject.footerText;
+  if (navReaderBtn) {
+    navReaderBtn.style.display = activeSubject.hasReader ? '' : 'none';
+  }
+  document.querySelectorAll('.subject-pill').forEach(btn => {
+    const isAct = btn.dataset.subject === activeSubject.id;
+    btn.classList.toggle('is-active', isAct);
+    btn.setAttribute('aria-selected', String(isAct));
+  });
+  applyTheme();
+}
+
+function switchSubject(subjectId, pushHash = true) {
+  if (!SUBJECTS[subjectId] || subjectId === activeSubject.id) return;
+  if (activeSession && !activeSession.finished) {
+    if (!confirm('Прервать текущую сессию и переключить предмет?')) return;
+  }
+  stopTimer();
+  activeSession = null;
+  activeSubject = SUBJECTS[subjectId];
+  state = loadState(activeSubject);
+  uiState = createUiStateForSubject(activeSubject);
+  if (activeTab === 'reader' && !activeSubject.hasReader) {
+    activeTab = 'trainer';
+  }
+  try {
+    localStorage.setItem(LAST_SUBJECT_KEY, activeSubject.id);
+  } catch { /* ignore */ }
+  if (pushHash) {
+    try {
+      history.replaceState(null, '', `#${activeSubject.id}`);
+    } catch { /* ignore */ }
+  }
+  syncSubjectChrome();
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function updateHeaderStats() {
-  const summary = getMasterySummary(state);
+  const summary = getMasterySummary(state, activeSubject);
   headerMasteryText.textContent = `${summary.masteredConcepts} / ${summary.totalConcepts} тем`;
   document.querySelectorAll('.nav-tab').forEach(btn => {
     btn.classList.toggle('is-active', btn.dataset.tab === activeTab);
@@ -125,13 +209,13 @@ function initDraftForQuestion(q) {
   if (q.type === 'multi') return { selected: new Set() };
   if (q.type === 'tf') return { selected: null };
   if (q.type === 'order') return { chosen: [] };
-  if (q.type === 'match') return { activeLeft: null, links: {} }; // leftId -> rightId
+  if (q.type === 'match') return { activeLeft: null, links: {} };
   return {};
 }
 
 function startSession(config) {
   activeTab = 'trainer';
-  const sess = buildSession(state, config);
+  const sess = buildSession(state, activeSubject, config);
   activeSession = {
     ...sess,
     currentIndex: 0,
@@ -189,7 +273,7 @@ function submitCurrentAnswer() {
   activeSession.answers[idx] = result;
 
   if (activeSession.mode === 'study') {
-    recordAnswer(state, q, result.isCorrect);
+    recordAnswer(state, activeSubject, q, result.isCorrect);
     updateHeaderStats();
   }
   render();
@@ -217,11 +301,10 @@ function finalizeSession() {
   activeSession.finished = true;
   activeSession.elapsedSec = Math.floor((Date.now() - activeSession.startedAt) / 1000);
 
-  // В режиме экзамена записываем статистику всех ответов в момент завершения
   if (activeSession.mode === 'exam') {
     activeSession.questions.forEach((q, i) => {
       const ans = activeSession.answers[i];
-      recordAnswer(state, q, Boolean(ans?.isCorrect));
+      recordAnswer(state, activeSubject, q, Boolean(ans?.isCorrect));
     });
   }
 
@@ -229,7 +312,7 @@ function finalizeSession() {
   const correct = activeSession.answers.filter(a => a?.isCorrect).length;
   const percent = total ? Math.round((correct / total) * 100) : 0;
 
-  finishSessionHistory(state, {
+  finishSessionHistory(state, activeSubject, {
     title: activeSession.title,
     total,
     correct,
@@ -247,55 +330,110 @@ function finalizeSession() {
    РЕНДЕР ЭКРАНА ЗАПУСКА ТРЕНАЖЁРА
 ============================================================================ */
 function renderHomeView() {
-  const summary = getMasterySummary(state);
-  const lectureSummary = getMasterySummary(state, ALL_QUESTIONS.filter(q => q.source === 'lecture'));
-  const weakList = getWeakConcepts(state);
-  const accentCount = ALL_QUESTIONS.filter(q => q.accent).length;
+  const isPf = activeSubject.id === 'psychophysiology';
+  const summary = getMasterySummary(state, activeSubject);
+  const weakList = getWeakConcepts(state, activeSubject);
+  const accentCount = activeSubject.questions.filter(q => q.accent).length;
+  const tfCount = activeSubject.questions.filter(q => q.type === 'tf').length;
+  const totalPairs = activeSubject.matchPools.reduce((sum, p) => sum + p.pairs.length, 0);
+
+  const thirdStatHtml = isPf
+    ? `
+      <div class="stat-tile">
+        <div class="stat-value">${(state.readTickets || []).length} / ${activeSubject.tickets.length}</div>
+        <div class="stat-label">Прочитано билетов в конспекте</div>
+      </div>
+    `
+    : (() => {
+        const lectureSummary = getMasterySummary(
+          state,
+          activeSubject,
+          activeSubject.questions.filter(q => q.source === 'lecture')
+        );
+        return `
+          <div class="stat-tile">
+            <div class="stat-value">${lectureSummary.masteredConcepts} / ${lectureSummary.totalConcepts}</div>
+            <div class="stat-label">Темы строго по конспекту</div>
+          </div>
+        `;
+      })();
 
   // Подсчёт подходящих вопросов под конструктор
-  const builderPool = ALL_QUESTIONS.filter(q => {
-    if (uiState.builderScope === 'lecture' && q.source !== 'lecture') return false;
-    if (uiState.builderScope === 'extra' && q.source !== 'extra') return false;
+  const builderPool = activeSubject.questions.filter(q => {
+    if (activeSubject.hasScopeFilter) {
+      if (uiState.builderScope === 'lecture' && q.source !== 'lecture') return false;
+      if (uiState.builderScope === 'extra' && q.source !== 'extra') return false;
+    } else if (uiState.builderFormat !== 'all') {
+      if (uiState.builderFormat === 'tf' && q.type !== 'tf') return false;
+      if (uiState.builderFormat === 'choice' && q.type !== 'single' && q.type !== 'multi') return false;
+      if (uiState.builderFormat === 'order' && q.type !== 'order' && q.type !== 'multi') return false;
+    }
     if (!uiState.builderModules.includes(q.moduleId)) return false;
     return true;
   });
   const builderUnseen = builderPool.filter(q => !state.questionStats[q.id] || state.questionStats[q.id].seenCount === 0).length;
 
-  root.innerHTML = `
-    <section class="hero-card">
-      <div>
-        <span class="hero-eyebrow">Умный анти-повтор · ${ALL_QUESTIONS.length} вопросов + генератор сопоставлений</span>
-        <h1 class="hero-title">Тренажёр по психологии развития и возрастной психологии</h1>
-        <p class="hero-desc">
-          Составлен по конспекту лекций О. В. Гавриченко и списку литературы. Каждую ключевую тему можно проходить много раз подряд — тренажёр подбирает <strong>новые формулировки, кейсы, сравнения и ловушки</strong>, а не заученный порядок кнопок.
-        </p>
-      </div>
-      <div class="hero-stats">
-        <div class="stat-tile">
-          <div class="stat-value">${summary.unseenQuestions}</div>
-          <div class="stat-label">Новых вопросов ещё не пройдено</div>
+  const presetsHtml = isPf
+    ? `
+      <button class="preset-card is-featured" id="preset-pf-standard" type="button">
+        <div class="preset-top">
+          <span class="preset-icon">🎯</span>
+          <span class="preset-badge">15–20 мин · Все форматы</span>
         </div>
-        <div class="stat-tile">
-          <div class="stat-value">${summary.masteredConcepts} / ${summary.totalConcepts}</div>
-          <div class="stat-label">Освоено тем (концептов)</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-value">${lectureSummary.masteredConcepts} / ${lectureSummary.totalConcepts}</div>
-          <div class="stat-label">Темы строго по конспекту</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-value">${state.sessionCount}</div>
-          <div class="stat-label">Пройдено сессий</div>
-        </div>
-      </div>
-    </section>
+        <div class="preset-title">Основная тренировка (20 вопросов)</div>
+        <div class="preset-desc">Все 14 билетов по Александрову: тесты, кейсы, последовательности, блиц-ловушки и 2 раунда сопоставления с разбором.</div>
+      </button>
 
-    <div class="section-header">
-      <h2 class="section-title">Быстрый старт</h2>
-      <span class="section-hint">Каждый новый запуск автоматически даёт свежий набор формулировок</span>
-    </div>
+      <button class="preset-card" id="preset-pf-reader" type="button">
+        <div class="preset-top">
+          <span class="preset-icon">📖</span>
+          <span class="preset-badge">Полные ответы · 14 билетов</span>
+        </div>
+        <div class="preset-title">Читать конспект (14 билетов)</div>
+        <div class="preset-desc">Подробные структурированные ответы по 4-му изданию с поиском, формулами, таблицами и кнопкой теста в каждом билете.</div>
+      </button>
 
-    <section class="presets-grid">
+      <button class="preset-card is-amber" id="preset-pf-tf" type="button">
+        <div class="preset-top">
+          <span class="preset-icon">⚡</span>
+          <span class="preset-badge">Блиц-опрос · ${tfCount} вопросов</span>
+        </div>
+        <div class="preset-title">Блиц-опрос «Верно / Неверно» (15)</div>
+        <div class="preset-desc">Быстрые каверзные утверждения по всем 14 билетам (вегетатика ОР, Фере/Тарханов, ЛФК/ПФК, сон, прайминг, c-fos).</div>
+      </button>
+
+      <button class="preset-card" id="preset-pf-accents" type="button">
+        <div class="preset-top">
+          <span class="preset-icon">⭐</span>
+          <span class="preset-badge">${accentCount} ключевых вопросов</span>
+        </div>
+        <div class="preset-title">Экзаменационные акценты и формулы</div>
+        <div class="preset-desc">Самое спрашиваемое на экзамене: формула Симонова, константы Лебедева, круг Папеца, модель Борбели, В/Т-нейроны.</div>
+      </button>
+
+      <button class="preset-card" id="preset-pf-exam" type="button">
+        <div class="preset-top">
+          <span class="preset-icon">🎓</span>
+          <span class="preset-badge">~25 мин · Экзамен</span>
+        </div>
+        <div class="preset-title">Пробный экзамен (35 вопросов)</div>
+        <div class="preset-desc">Режим без немедленных подсказок с таймером и полным разбором всех ответов и ошибок в конце.</div>
+      </button>
+
+      <button class="preset-card ${weakList.length > 0 ? 'is-danger' : ''}" id="preset-weak-or-match" type="button">
+        <div class="preset-top">
+          <span class="preset-icon">${weakList.length > 0 ? '🔁' : '🧩'}</span>
+          <span class="preset-badge">${weakList.length > 0 ? `Сложных тем: ${weakList.length}` : `${totalPairs} пар`}</span>
+        </div>
+        <div class="preset-title">${weakList.length > 0 ? 'Работа над ошибками (по-новому)' : 'Сопоставление: учёные, структуры, ритмы'}</div>
+        <div class="preset-desc">
+          ${weakList.length > 0
+            ? 'Возвращает билеты, где были ошибки, но подбирает к ним ДРУГИЕ формулировки вопросов из базы.'
+            : `5 динамических раундов (по 4 пары из ${totalPairs} фактов): учёные, структуры мозга, ритмы ЭЭГ, ССП и медиаторы.`}
+        </div>
+      </button>
+    `
+    : `
       <button class="preset-card is-featured" id="preset-standard" type="button">
         <div class="preset-top">
           <span class="preset-icon">🎯</span>
@@ -350,26 +488,86 @@ function renderHomeView() {
         <div class="preset-desc">
           ${weakList.length > 0
             ? 'Возвращает темы, где были ошибки, но подбирает к ним ДРУГИЕ формулировки вопросов из базы.'
-            : '5 динамических раундов (по 4 пары из базы 63 фактов): учёные, труды, эксперименты и ключевые понятия.'}
+            : `5 динамических раундов (по 4 пары из базы ${totalPairs} фактов): учёные, труды, эксперименты и ключевые понятия.`}
         </div>
       </button>
+    `;
+
+  const firstControlHtml = activeSubject.hasScopeFilter
+    ? `
+      <div class="control-group">
+        <label class="group-label">Охват материала</label>
+        <div class="segmented" id="scope-seg">
+          <button type="button" data-scope="all" class="${uiState.builderScope === 'all' ? 'is-active' : ''}">Всё (${activeSubject.questions.length})</button>
+          <button type="button" data-scope="lecture" class="${uiState.builderScope === 'lecture' ? 'is-active' : ''}">Конспект</button>
+          <button type="button" data-scope="extra" class="${uiState.builderScope === 'extra' ? 'is-active' : ''}">Доп. блок</button>
+        </div>
+      </div>
+    `
+    : `
+      <div class="control-group">
+        <label class="group-label">Формат заданий</label>
+        <div class="segmented" id="format-seg">
+          <button type="button" data-fmt="all" class="${uiState.builderFormat === 'all' ? 'is-active' : ''}">Все</button>
+          <button type="button" data-fmt="tf" class="${uiState.builderFormat === 'tf' ? 'is-active' : ''}">Блиц (В/Н)</button>
+          <button type="button" data-fmt="choice" class="${uiState.builderFormat === 'choice' ? 'is-active' : ''}">Тесты</button>
+          <button type="button" data-fmt="order" class="${uiState.builderFormat === 'order' ? 'is-active' : ''}">Порядок+</button>
+        </div>
+      </div>
+    `;
+
+  const toolbarButtonsHtml = activeSubject.hasScopeFilter
+    ? `
+      <button class="link-btn" id="mod-select-all" type="button">Выбрать все</button>
+      <button class="link-btn" id="mod-select-lecture" type="button">Только конспект (1–7)</button>
+      <button class="link-btn" id="mod-select-extra" type="button">Только доп. (8–9)</button>
+      <button class="link-btn" id="mod-run-match" type="button">🧩 Только «Кто автор?»</button>
+    `
+    : `
+      <button class="link-btn" id="mod-select-all" type="button">Выбрать все 14 билетов</button>
+      <button class="link-btn" id="mod-run-match" type="button">🧩 Только сопоставление</button>
+      <button class="link-btn" id="mod-open-reader" type="button">📖 Открыть конспект</button>
+    `;
+
+  root.innerHTML = `
+    <section class="hero-card">
+      <div>
+        <span class="hero-eyebrow">Умный анти-повтор · ${activeSubject.questions.length} вопросов + ${totalPairs} пар сопоставления</span>
+        <h1 class="hero-title">${esc(activeSubject.heroTitle)}</h1>
+        <p class="hero-desc">${activeSubject.heroDesc}</p>
+      </div>
+      <div class="hero-stats">
+        <div class="stat-tile">
+          <div class="stat-value">${summary.unseenQuestions}</div>
+          <div class="stat-label">Новых вопросов ещё не пройдено</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-value">${summary.masteredConcepts} / ${summary.totalConcepts}</div>
+          <div class="stat-label">Освоено тем (концептов)</div>
+        </div>
+        ${thirdStatHtml}
+        <div class="stat-tile">
+          <div class="stat-value">${state.sessionCount}</div>
+          <div class="stat-label">Пройдено сессий</div>
+        </div>
+      </div>
     </section>
 
     <div class="section-header">
+      <h2 class="section-title">Быстрый старт</h2>
+      <span class="section-hint">Каждый новый запуск автоматически даёт свежий набор формулировок</span>
+    </div>
+
+    <section class="presets-grid">${presetsHtml}</section>
+
+    <div class="section-header">
       <h2 class="section-title">Настроить свою тренировку</h2>
-      <span class="section-hint">Выберите охват, модули, длину и режим</span>
+      <span class="section-hint">Выберите формат, темы (билеты), длину и режим</span>
     </div>
 
     <section class="builder-card">
       <div class="builder-controls">
-        <div class="control-group">
-          <label class="group-label">Охват материала</label>
-          <div class="segmented" id="scope-seg">
-            <button type="button" data-scope="all" class="${uiState.builderScope === 'all' ? 'is-active' : ''}">Всё (${ALL_QUESTIONS.length})</button>
-            <button type="button" data-scope="lecture" class="${uiState.builderScope === 'lecture' ? 'is-active' : ''}">Конспект</button>
-            <button type="button" data-scope="extra" class="${uiState.builderScope === 'extra' ? 'is-active' : ''}">Доп. блок</button>
-          </div>
-        </div>
+        ${firstControlHtml}
 
         <div class="control-group">
           <label class="group-label">Длина сессии</label>
@@ -391,22 +589,17 @@ function renderHomeView() {
 
       <div class="modules-toolbar">
         <label class="group-label" style="margin:0;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted);">
-          Темы (модули): выбрано ${uiState.builderModules.length} из ${MODULES.length}
+          Темы (модули): выбрано ${uiState.builderModules.length} из ${activeSubject.modules.length}
         </label>
-        <div class="mini-actions">
-          <button class="link-btn" id="mod-select-all" type="button">Выбрать все</button>
-          <button class="link-btn" id="mod-select-lecture" type="button">Только конспект (1–7)</button>
-          <button class="link-btn" id="mod-select-extra" type="button">Только доп. (8–9)</button>
-          <button class="link-btn" id="mod-run-match" type="button">🧩 Только «Кто автор?»</button>
-        </div>
+        <div class="mini-actions">${toolbarButtonsHtml}</div>
       </div>
 
       <div class="modules-grid">
-        ${MODULES.map(m => {
+        ${activeSubject.modules.map(m => {
           const selected = uiState.builderModules.includes(m.id);
-          const mp = getModuleProgress(state, m.id);
+          const mp = getModuleProgress(state, activeSubject, m.id);
           return `
-            <button class="module-chip ${selected ? 'is-selected' : ''}" data-mod-toggle="${m.id}" type="button">
+            <button class="module-chip ${selected ? 'is-selected' : ''}" data-mod-toggle="${esc(m.id)}" type="button">
               <div class="module-chip-top">
                 <span class="mod-tag ${m.section === 'extra' ? 'is-extra' : ''}">${esc(m.short)}</span>
                 <span class="mod-check">✓</span>
@@ -425,35 +618,56 @@ function renderHomeView() {
       <div class="builder-footer">
         <label class="toggle-check">
           <input type="checkbox" id="builder-include-match" ${uiState.builderIncludeMatch ? 'checked' : ''}>
-          <span>Добавлять раунды сопоставления «Учёный ↔ вклад»</span>
+          <span>${isPf ? 'Добавлять раунды сопоставления «Учёный / Структура ↔ Факт»' : 'Добавлять раунды сопоставления «Учёный ↔ вклад»'}</span>
         </label>
         <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
           <span class="section-hint">В подборке: ${builderPool.length} вопр. (новых: ${builderUnseen})</span>
           <button class="btn btn-primary" id="builder-start" type="button" ${builderPool.length === 0 ? 'disabled' : ''}>
-            Начать сессию (${Math.min(uiState.builderCount, builderPool.length + (uiState.builderIncludeMatch ? 3 : 0))}) →
+            Начать сессию (${Math.min(uiState.builderCount, builderPool.length + (uiState.builderIncludeMatch && uiState.builderFormat === 'all' ? 2 : 0))}) →
           </button>
         </div>
       </div>
     </section>
   `;
 
-  // Пресеты
-  root.querySelector('#preset-standard').addEventListener('click', () => {
-    startSession({ scope: 'all', count: 20, mode: 'study', includeMatch: true, title: 'Основная тренировка (20)' });
-  });
-  root.querySelector('#preset-lecture-only').addEventListener('click', () => {
-    startSession({ scope: 'lecture', count: 20, mode: 'study', includeMatch: true, title: 'Только конспект лекций (20)' });
-  });
-  root.querySelector('#preset-accents').addEventListener('click', () => {
-    startSession({ scope: 'all', count: 20, mode: 'study', includeMatch: false, onlyAccent: true, title: 'Ловушки и акценты О. В. Гавриченко' });
-  });
-  root.querySelector('#preset-blitz').addEventListener('click', () => {
-    startSession({ scope: 'all', count: 10, mode: 'study', includeMatch: false, title: 'Быстрый блиц (10)' });
-  });
-  root.querySelector('#preset-exam').addEventListener('click', () => {
-    startSession({ scope: 'all', count: 35, mode: 'exam', includeMatch: true, title: 'Пробный зачёт (35)' });
-  });
-  root.querySelector('#preset-weak-or-match').addEventListener('click', () => {
+  // Пресеты Психофизиологии
+  if (isPf) {
+    root.querySelector('#preset-pf-standard')?.addEventListener('click', () => {
+      startSession({ count: 20, mode: 'study', includeMatch: true, title: 'Основная тренировка (20)' });
+    });
+    root.querySelector('#preset-pf-reader')?.addEventListener('click', () => {
+      activeTab = 'reader';
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    root.querySelector('#preset-pf-tf')?.addEventListener('click', () => {
+      startSession({ count: 15, mode: 'study', onlyType: 'tf', includeMatch: false, title: 'Блиц-опрос «Верно / Неверно» (15)' });
+    });
+    root.querySelector('#preset-pf-accents')?.addEventListener('click', () => {
+      startSession({ count: 20, mode: 'study', onlyAccent: true, includeMatch: false, title: 'Экзаменационные акценты и формулы' });
+    });
+    root.querySelector('#preset-pf-exam')?.addEventListener('click', () => {
+      startSession({ count: 35, mode: 'exam', includeMatch: true, title: 'Пробный экзамен (35)' });
+    });
+  } else {
+    root.querySelector('#preset-standard')?.addEventListener('click', () => {
+      startSession({ scope: 'all', count: 20, mode: 'study', includeMatch: true, title: 'Основная тренировка (20)' });
+    });
+    root.querySelector('#preset-lecture-only')?.addEventListener('click', () => {
+      startSession({ scope: 'lecture', count: 20, mode: 'study', includeMatch: true, title: 'Только конспект лекций (20)' });
+    });
+    root.querySelector('#preset-accents')?.addEventListener('click', () => {
+      startSession({ scope: 'all', count: 20, mode: 'study', includeMatch: false, onlyAccent: true, title: 'Ловушки и акценты О. В. Гавриченко' });
+    });
+    root.querySelector('#preset-blitz')?.addEventListener('click', () => {
+      startSession({ scope: 'all', count: 10, mode: 'study', includeMatch: false, title: 'Быстрый блиц (10)' });
+    });
+    root.querySelector('#preset-exam')?.addEventListener('click', () => {
+      startSession({ scope: 'all', count: 35, mode: 'exam', includeMatch: true, title: 'Пробный зачёт (35)' });
+    });
+  }
+
+  root.querySelector('#preset-weak-or-match')?.addEventListener('click', () => {
     if (weakList.length > 0) {
       startSession({
         scope: 'all',
@@ -464,7 +678,13 @@ function renderHomeView() {
         title: 'Работа над ошибками (новые формулировки)'
       });
     } else {
-      startSession({ scope: 'all', count: 5, mode: 'study', onlyMatch: true, title: '«Кто автор?» — сопоставление' });
+      startSession({
+        scope: 'all',
+        count: 5,
+        mode: 'study',
+        onlyMatch: true,
+        title: isPf ? 'Сопоставление: учёные, структуры и ритмы' : '«Кто автор?» — сопоставление'
+      });
     }
   });
 
@@ -473,12 +693,19 @@ function renderHomeView() {
     btn.addEventListener('click', () => {
       uiState.builderScope = btn.dataset.scope;
       if (uiState.builderScope === 'lecture') {
-        uiState.builderModules = MODULES.filter(m => m.section === 'lecture').map(m => m.id);
+        uiState.builderModules = activeSubject.modules.filter(m => m.section === 'lecture').map(m => m.id);
       } else if (uiState.builderScope === 'extra') {
-        uiState.builderModules = MODULES.filter(m => m.section === 'extra').map(m => m.id);
+        uiState.builderModules = activeSubject.modules.filter(m => m.section === 'extra').map(m => m.id);
       } else {
-        uiState.builderModules = MODULES.map(m => m.id);
+        uiState.builderModules = activeSubject.modules.map(m => m.id);
       }
+      render();
+    });
+  });
+
+  root.querySelectorAll('#format-seg button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      uiState.builderFormat = btn.dataset.fmt;
       render();
     });
   });
@@ -509,44 +736,56 @@ function renderHomeView() {
     });
   });
 
-  root.querySelector('#mod-select-all').addEventListener('click', () => {
+  root.querySelector('#mod-select-all')?.addEventListener('click', () => {
     uiState.builderScope = 'all';
-    uiState.builderModules = MODULES.map(m => m.id);
+    uiState.builderModules = activeSubject.modules.map(m => m.id);
     render();
   });
-  root.querySelector('#mod-select-lecture').addEventListener('click', () => {
+  root.querySelector('#mod-select-lecture')?.addEventListener('click', () => {
     uiState.builderScope = 'lecture';
-    uiState.builderModules = MODULES.filter(m => m.section === 'lecture').map(m => m.id);
+    uiState.builderModules = activeSubject.modules.filter(m => m.section === 'lecture').map(m => m.id);
     render();
   });
-  root.querySelector('#mod-select-extra').addEventListener('click', () => {
+  root.querySelector('#mod-select-extra')?.addEventListener('click', () => {
     uiState.builderScope = 'extra';
-    uiState.builderModules = MODULES.filter(m => m.section === 'extra').map(m => m.id);
+    uiState.builderModules = activeSubject.modules.filter(m => m.section === 'extra').map(m => m.id);
     render();
   });
-  root.querySelector('#mod-run-match').addEventListener('click', () => {
+  root.querySelector('#mod-open-reader')?.addEventListener('click', () => {
+    activeTab = 'reader';
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  root.querySelector('#mod-run-match')?.addEventListener('click', () => {
     startSession({
       scope: uiState.builderScope,
       moduleIds: uiState.builderModules,
       count: 5,
       mode: 'study',
       onlyMatch: true,
-      title: '«Кто автор?» — сопоставление'
+      title: isPf ? 'Сопоставление: учёные, структуры и ритмы' : '«Кто автор?» — сопоставление'
     });
   });
 
-  root.querySelector('#builder-include-match').addEventListener('change', (e) => {
+  root.querySelector('#builder-include-match')?.addEventListener('change', (e) => {
     uiState.builderIncludeMatch = e.target.checked;
     render();
   });
 
-  root.querySelector('#builder-start').addEventListener('click', () => {
+  root.querySelector('#builder-start')?.addEventListener('click', () => {
+    let onlyType = null;
+    if (!activeSubject.hasScopeFilter) {
+      if (uiState.builderFormat === 'tf') onlyType = 'tf';
+      else if (uiState.builderFormat === 'choice') onlyType = ['single', 'multi'];
+      else if (uiState.builderFormat === 'order') onlyType = ['order', 'multi'];
+    }
     startSession({
       scope: uiState.builderScope,
       moduleIds: [...uiState.builderModules],
+      onlyType,
       count: uiState.builderCount,
       mode: uiState.builderMode,
-      includeMatch: uiState.builderIncludeMatch,
+      includeMatch: uiState.builderIncludeMatch && !onlyType,
       title: `Своя тренировка (${uiState.builderCount})`
     });
   });
@@ -562,7 +801,7 @@ function renderQuizSession() {
   const answered = activeSession.answers[idx];
   const isExam = activeSession.mode === 'exam';
   const showFeedback = Boolean(answered && !isExam);
-  const mod = getModuleMeta(q.moduleId);
+  const mod = getModuleMeta(activeSubject, q.moduleId);
   const isBookmarked = state.bookmarks.includes(q.id);
   const pct = Math.round(((idx + (answered ? 1 : 0)) / total) * 100);
 
@@ -593,7 +832,7 @@ function renderQuizSession() {
   } else if (q.type === 'multi') {
     canSubmit = draftAnswer.selected.size > 0;
     bodyHtml = `
-      <p class="question-subhint">Выберите все верные варианты (обычно 2–4), затем нажмите «Проверить».</p>
+      <p class="question-subhint">Выберите все верные варианты (обычно 2–5), затем нажмите «Проверить».</p>
       <div class="options-list">
         ${q.shuffledOptions.map((opt, i) => {
           let cls = 'option-btn';
@@ -798,7 +1037,7 @@ function renderQuizSession() {
             <span class="badge ${q.source === 'extra' ? 'badge-extra' : ''}">${esc(mod.short)}</span>
             <span class="badge">${esc(TYPE_LABELS[q.type])}</span>
             ${q.angle && ANGLE_LABELS[q.angle] ? `<span class="badge">${esc(ANGLE_LABELS[q.angle])}</span>` : ''}
-            ${q.accent ? '<span class="badge badge-accent">⭐ Акцент О. В. Гавриченко</span>' : ''}
+            ${q.accent ? `<span class="badge badge-accent">${esc(activeSubject.accentLabel)}</span>` : ''}
             ${q.freshnessTag ? `<span class="badge badge-fresh">${esc(q.freshnessTag)}</span>` : ''}
           </div>
           ${q.type !== 'match' ? `
@@ -831,7 +1070,6 @@ function renderQuizSession() {
     </div>
   `;
 
-  // События
   root.querySelector('#quiz-exit').addEventListener('click', () => {
     const answeredCount = activeSession.answers.filter(Boolean).length;
     if (answeredCount === 0 || confirm('Выйти из текущей сессии? Уже данные ответы в обучающем режиме сохранены.')) {
@@ -842,25 +1080,20 @@ function renderQuizSession() {
   });
 
   root.querySelector('#quiz-bookmark')?.addEventListener('click', () => {
-    const saved = toggleBookmark(state, q.id);
+    const saved = toggleBookmark(state, activeSubject, q.id);
     showToast(saved ? 'Добавлено в закладки' : 'Убрано из закладок');
     render();
   });
 
   if (!showFeedback) {
-    // Single
     root.querySelectorAll('[data-single-opt]').forEach(btn => {
       btn.addEventListener('click', () => {
         draftAnswer.selected = Number(btn.dataset.singleOpt);
-        if (!isExam) {
-          submitCurrentAnswer();
-        } else {
-          render();
-        }
+        if (!isExam) submitCurrentAnswer();
+        else render();
       });
     });
 
-    // Multi
     root.querySelectorAll('[data-multi-opt]').forEach(btn => {
       btn.addEventListener('click', () => {
         const i = Number(btn.dataset.multiOpt);
@@ -870,19 +1103,14 @@ function renderQuizSession() {
       });
     });
 
-    // True / False
     root.querySelectorAll('[data-tf-val]').forEach(btn => {
       btn.addEventListener('click', () => {
         draftAnswer.selected = btn.dataset.tfVal === 'true';
-        if (!isExam) {
-          submitCurrentAnswer();
-        } else {
-          render();
-        }
+        if (!isExam) submitCurrentAnswer();
+        else render();
       });
     });
 
-    // Order
     root.querySelectorAll('[data-order-add]').forEach(btn => {
       btn.addEventListener('click', () => {
         draftAnswer.chosen.push(Number(btn.dataset.orderAdd));
@@ -910,7 +1138,6 @@ function renderQuizSession() {
       });
     });
 
-    // Match
     root.querySelectorAll('[data-match-left]').forEach(btn => {
       btn.addEventListener('click', () => {
         const lid = btn.dataset.matchLeft;
@@ -930,7 +1157,6 @@ function renderQuizSession() {
       btn.addEventListener('click', () => {
         const rid = btn.dataset.matchRight;
         if (draftAnswer.activeLeft) {
-          // Убираем старую связь с этим правым элементом, если была
           for (const [k, v] of Object.entries(draftAnswer.links)) {
             if (v === rid) delete draftAnswer.links[k];
           }
@@ -938,7 +1164,6 @@ function renderQuizSession() {
           draftAnswer.activeLeft = null;
           render();
         } else {
-          // Если активного слева нет, снимаем связь с этого правого элемента
           for (const [k, v] of Object.entries(draftAnswer.links)) {
             if (v === rid) delete draftAnswer.links[k];
           }
@@ -1000,7 +1225,7 @@ function renderSummaryView() {
   const offset = circ * (1 - percent / 100);
 
   let verdict = 'Отличная работа!';
-  if (percent >= 90) verdict = 'Блестящий результат — зачёт почти в кармане!';
+  if (percent >= 90) verdict = 'Блестящий результат — экзамен почти в кармане!';
   else if (percent >= 75) verdict = 'Уверенный уровень — осталось дошлифовать тонкости.';
   else if (percent >= 55) verdict = 'Хорошая тренировка! Пройдите ошибки в новых формулировках.';
   else verdict = 'Отличная разведка — теперь вы точно знаете, на что опереться.';
@@ -1068,7 +1293,7 @@ function renderSummaryView() {
               <div class="badges-row">
                 <span class="badge">${i + 1}. ${a?.isCorrect ? '✓ Верно' : '✕ Ошибка'}</span>
                 <span class="badge">${esc(q.sourceRef)}</span>
-                ${q.accent ? '<span class="badge badge-accent">⭐ Акцент преподавателя</span>' : ''}
+                ${q.accent ? `<span class="badge badge-accent">${esc(activeSubject.accentLabel)}</span>` : ''}
               </div>
               ${q.type !== 'match' ? `
                 <button class="link-btn" data-sum-bm="${esc(q.id)}" type="button">
@@ -1117,7 +1342,7 @@ function renderSummaryView() {
 
   root.querySelectorAll('[data-sum-bm]').forEach(btn => {
     btn.addEventListener('click', () => {
-      toggleBookmark(state, btn.dataset.sumBm);
+      toggleBookmark(state, activeSubject, btn.dataset.sumBm);
       render();
     });
   });
@@ -1136,12 +1361,18 @@ function render() {
     } else {
       renderHomeView();
     }
+  } else if (activeTab === 'reader' && activeSubject.hasReader) {
+    renderReaderView(root, state, activeSubject, uiState, {
+      startSession,
+      onRerender: render,
+      showToast
+    });
   } else if (activeTab === 'study') {
-    renderStudyView(root, uiState, render);
+    renderStudyView(root, activeSubject, uiState, render);
   } else if (activeTab === 'cards') {
-    renderCardsView(root, state, uiState, render, showToast);
+    renderCardsView(root, state, activeSubject, uiState, render, showToast);
   } else if (activeTab === 'progress') {
-    renderProgressView(root, state, {
+    renderProgressView(root, state, activeSubject, {
       startSession,
       onStateReset: (newState) => { state = newState; render(); },
       onRerender: render,
@@ -1149,6 +1380,20 @@ function render() {
     });
   }
 }
+
+// Переключатель предметов
+document.querySelectorAll('.subject-pill').forEach(btn => {
+  btn.addEventListener('click', () => {
+    switchSubject(btn.dataset.subject, true);
+  });
+});
+
+window.addEventListener('hashchange', () => {
+  const hash = (window.location.hash || '').replace(/^#/, '').trim();
+  if (hash && SUBJECTS[hash] && hash !== activeSubject.id) {
+    switchSubject(hash, false);
+  }
+});
 
 // Навигация в шапке
 document.querySelectorAll('.nav-tab').forEach(btn => {
@@ -1181,7 +1426,8 @@ document.getElementById('theme-toggle').addEventListener('click', () => {
   const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
   const next = cur === 'dark' ? 'light' : 'dark';
   state.theme = next;
-  saveState(state);
+  try { localStorage.setItem(GLOBAL_THEME_KEY, next); } catch { /* ignore */ }
+  saveState(state, activeSubject);
   applyTheme(next);
 });
 
@@ -1231,5 +1477,5 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-applyTheme(state.theme);
+syncSubjectChrome();
 render();

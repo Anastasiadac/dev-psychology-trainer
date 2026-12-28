@@ -1609,3 +1609,258 @@ kbd {
   .kbd-hint { display: none; }
   .flashcard-card { min-height: 320px; }
 }
+
+
+/* ============================================================================
+   МУЛЬТИПРЕДМЕТНЫЙ ПЕРЕКЛЮЧАТЕЛЬ И ЧИТАЛКА 14 БИЛЕТОВ (ПСИХОФИЗИОЛОГИЯ)
+============================================================================ */
+[data-subject="psychophysiology"] {
+  --accent: #254C73;
+  --accent-hover: #1B3958;
+  --accent-soft: #E9F0F8;
+  --accent-border: #B6CBE2;
+}
+
+[data-theme="dark"][data-subject="psychophysiology"] {
+  --accent: #68A4DF;
+  --accent-hover: #82B6E8;
+  --accent-soft: rgba(104, 164, 223, 0.16);
+  --accent-border: rgba(104, 164, 223, 0.36);
+}
+
+.subject-bar {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+
+.subject-bar-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 7px 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.subject-bar-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
+.subject-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.subject-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.subject-pill.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+
+.subject-pill-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+  color: inherit;
+}
+
+.subject-pill.is-active .subject-pill-badge {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* === Вкладка «Билеты (14)» === */
+.ticket-pills-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.ticket-pill {
+  min-width: 42px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: all 0.14s ease;
+}
+
+.ticket-pill:hover {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.ticket-pill.is-read {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.ticket-pill.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+
+.ticket-pill-check {
+  font-size: 11px;
+}
+
+.tickets-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.ticket-article {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 26px 28px;
+  box-shadow: var(--shadow-sm);
+}
+
+.ticket-head {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 16px;
+  margin-bottom: 18px;
+}
+
+.ticket-title {
+  font-family: var(--font-serif);
+  font-size: clamp(20px, 2.5vw, 26px);
+  line-height: 1.25;
+  margin: 0 0 6px;
+}
+
+.ticket-source {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 0 0 14px;
+}
+
+.ticket-actions-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-sm {
+  padding: 7px 13px;
+  font-size: 13px;
+}
+
+.ticket-body {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--text);
+}
+
+.ticket-body h4 {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  color: var(--accent);
+  margin: 22px 0 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ticket-body h5 {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 14px 0 6px;
+}
+
+.ticket-body p {
+  margin: 0 0 10px;
+}
+
+.ticket-body ul,
+.ticket-body ol {
+  margin: 4px 0 12px;
+  padding-left: 22px;
+}
+
+.ticket-body li {
+  margin-bottom: 5px;
+}
+
+.ticket-body .table-scroll {
+  margin: 12px 0 16px;
+}
+
+.ticket-formula {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  text-align: center;
+  font-size: 16px;
+  color: var(--accent);
+}
+
+.ticket-quote {
+  margin: 12px 0;
+  padding: 10px 16px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-soft);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-weight: 600;
+}
+
+.ticket-foot {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .subject-bar-inner {
+    padding: 6px 14px;
+  }
+  .subject-bar-label {
+    display: none;
+  }
+  .ticket-article {
+    padding: 18px 16px;
+  }
+}

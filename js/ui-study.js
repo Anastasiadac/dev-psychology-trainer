@@ -1,7 +1,5 @@
-// Вкладки «Шпаргалка» (сводные таблицы, ловушки преподавателя, периодизации, литература)
-// и «Карточки» (Flashcards с переворотом и отметками «Знаю» / «Повторить»).
+// Вкладки «Шпаргалка» и «Карточки» (мультипредметные: Возрастная психология + Психофизиология)
 
-import { STUDY_TABLES, FLASHCARDS } from './data/index.js';
 import { saveState, shuffle } from './engine.js';
 
 function esc(str) {
@@ -12,14 +10,21 @@ function esc(str) {
     .replace(/"/g, '&quot;');
 }
 
-export function renderStudyView(root, uiState, onRerender) {
-  const sub = uiState.studySubtab || 'traps';
+export function renderStudyView(root, subject, uiState, onRerender) {
+  const isPf = subject.id === 'psychophysiology';
+  const tables = subject.studyTables;
+
+  const validSubtabs = isPf
+    ? ['traps', 'methods', 'brain', 'authors']
+    : ['traps', 'schools', 'early', 'periods'];
+
+  const sub = validSubtabs.includes(uiState.studySubtab) ? uiState.studySubtab : 'traps';
   const q = (uiState.studyQuery || '').trim().toLowerCase();
 
   let contentHtml = '';
 
   if (sub === 'traps') {
-    const traps = STUDY_TABLES.traps.filter(t =>
+    const traps = tables.traps.filter(t =>
       !q || t.title.toLowerCase().includes(q) || t.text.toLowerCase().includes(q)
     );
     contentHtml = `
@@ -33,8 +38,86 @@ export function renderStudyView(root, uiState, onRerender) {
       </div>
       ${traps.length === 0 ? '<p class="section-hint">По этому запросу ничего не найдено.</p>' : ''}
     `;
-  } else if (sub === 'schools') {
-    const rows = STUDY_TABLES.sixSchools.filter(r =>
+  } else if (isPf && sub === 'methods') {
+    const rows = tables.methodsAndRhythms.filter(r =>
+      !q || Object.values(r).some(v => v.toLowerCase().includes(q))
+    );
+    contentHtml = `
+      <div class="table-scroll">
+        <table class="ref-table">
+          <thead>
+            <tr>
+              <th>Метод / ритм</th>
+              <th>Ключевые параметры и физика</th>
+              <th>Что изучает и где применяется</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr>
+                <td>${esc(r.item)}</td>
+                <td>${esc(r.params)}</td>
+                <td>${esc(r.usage)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } else if (isPf && sub === 'brain') {
+    const rows = tables.brainStructures.filter(r =>
+      !q || Object.values(r).some(v => v.toLowerCase().includes(q))
+    );
+    contentHtml = `
+      <div class="table-scroll">
+        <table class="ref-table">
+          <thead>
+            <tr>
+              <th>Мозговая структура</th>
+              <th>Система / раздел</th>
+              <th>Ключевые психофизиологические функции</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr>
+                <td>${esc(r.struct)}</td>
+                <td>${esc(r.system)}</td>
+                <td>${esc(r.func)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } else if (isPf && sub === 'authors') {
+    const rows = tables.authorsAndFormulas.filter(r =>
+      !q || Object.values(r).some(v => v.toLowerCase().includes(q))
+    );
+    contentHtml = `
+      <div class="table-scroll">
+        <table class="ref-table">
+          <thead>
+            <tr>
+              <th>Авторы</th>
+              <th>Билеты</th>
+              <th>Ключевые теории, эксперименты и формулы</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr>
+                <td>${esc(r.author)}</td>
+                <td>${esc(r.topic)}</td>
+                <td>${esc(r.essence)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } else if (!isPf && sub === 'schools') {
+    const rows = tables.sixSchools.filter(r =>
       !q || Object.values(r).some(v => v.toLowerCase().includes(q))
     );
     contentHtml = `
@@ -66,8 +149,8 @@ export function renderStudyView(root, uiState, onRerender) {
       </div>
       ${rows.length === 0 ? '<p class="section-hint" style="margin-top:12px;">Ничего не найдено — попробуйте другое ключевое слово.</p>' : ''}
     `;
-  } else if (sub === 'early') {
-    const rows = STUDY_TABLES.earlyForeign.filter(r =>
+  } else if (!isPf && sub === 'early') {
+    const rows = tables.earlyForeign.filter(r =>
       !q || Object.values(r).some(v => v.toLowerCase().includes(q))
     );
     contentHtml = `
@@ -94,7 +177,7 @@ export function renderStudyView(root, uiState, onRerender) {
         </table>
       </div>
     `;
-  } else if (sub === 'periods') {
+  } else if (!isPf && sub === 'periods') {
     contentHtml = `
       <div class="table-scroll" style="margin-bottom:22px;">
         <table class="ref-table">
@@ -158,28 +241,45 @@ export function renderStudyView(root, uiState, onRerender) {
         <h3 class="section-title">Рекомендуемая литература (Раздел IV конспекта)</h3>
       </div>
       <ol class="lit-list">
-        ${STUDY_TABLES.literature.map(item => `<li>${esc(item)}</li>`).join('')}
+        ${tables.literature.map(item => `<li>${esc(item)}</li>`).join('')}
       </ol>
     `;
   }
+
+  const subtabsHtml = isPf
+    ? `
+      <button class="subtab ${sub === 'traps' ? 'is-active' : ''}" data-sub="traps" type="button">⭐ Ловушки на экзамене (${tables.traps.length})</button>
+      <button class="subtab ${sub === 'methods' ? 'is-active' : ''}" data-sub="methods" type="button">Методы и ритмы ЭЭГ</button>
+      <button class="subtab ${sub === 'brain' ? 'is-active' : ''}" data-sub="brain" type="button">Структуры мозга</button>
+      <button class="subtab ${sub === 'authors' ? 'is-active' : ''}" data-sub="authors" type="button">Авторы, теории и формулы</button>
+    `
+    : `
+      <button class="subtab ${sub === 'traps' ? 'is-active' : ''}" data-sub="traps" type="button">⭐ Ловушки на зачёте (${tables.traps.length})</button>
+      <button class="subtab ${sub === 'schools' ? 'is-active' : ''}" data-sub="schools" type="button">6+1 направлений</button>
+      <button class="subtab ${sub === 'early' ? 'is-active' : ''}" data-sub="early" type="button">Зарубежные классики XIX–XX вв.</button>
+      <button class="subtab ${sub === 'periods' ? 'is-active' : ''}" data-sub="periods" type="button">Периодизации и литература</button>
+    `;
+
+  const searchPlaceholder = isPf
+    ? 'Поиск по фамилии, структуре или термину (Фере, гиппокамп, 40 Гц, ЛФК)…'
+    : 'Поиск по фамилии, термину или идее (отчуждение, Болдуин, 1882)…';
 
   root.innerHTML = `
     <div class="section-header" style="margin-top:0;">
       <div>
         <h1 class="section-title" style="font-size:26px;">Шпаргалка и сводные таблицы</h1>
-        <p class="section-hint" style="margin:4px 0 0;">Быстрое повторение акцентов О. В. Гавриченко, таблиц из конспекта и периодизаций классиков</p>
+        <p class="section-hint" style="margin:4px 0 0;">
+          ${isPf
+            ? 'Главные экзаменационные ловушки, методы, ритмы ЭЭГ, структуры мозга и формулы по учебнику Ю. И. Александрова (4-е изд.)'
+            : 'Быстрое повторение акцентов О. В. Гавриченко, таблиц из конспекта и периодизаций классиков'}
+        </p>
       </div>
     </div>
 
-    <div class="subtabs">
-      <button class="subtab ${sub === 'traps' ? 'is-active' : ''}" data-sub="traps" type="button">⭐ Ловушки на зачёте (${STUDY_TABLES.traps.length})</button>
-      <button class="subtab ${sub === 'schools' ? 'is-active' : ''}" data-sub="schools" type="button">6+1 направлений</button>
-      <button class="subtab ${sub === 'early' ? 'is-active' : ''}" data-sub="early" type="button">Зарубежные классики XIX–XX вв.</button>
-      <button class="subtab ${sub === 'periods' ? 'is-active' : ''}" data-sub="periods" type="button">Периодизации и литература</button>
-    </div>
+    <div class="subtabs">${subtabsHtml}</div>
 
-    ${sub !== 'periods' ? `
-      <input class="search-input" id="study-search" type="search" placeholder="Поиск по фамилии, термину или идее (напр. отчуждение, Болдуин, 1882)…" value="${esc(uiState.studyQuery || '')}">
+    ${(isPf || sub !== 'periods') ? `
+      <input class="search-input" id="study-search" type="search" placeholder="${esc(searchPlaceholder)}" value="${esc(uiState.studyQuery || '')}">
     ` : ''}
 
     ${contentHtml}
@@ -207,19 +307,23 @@ export function renderStudyView(root, uiState, onRerender) {
   }
 }
 
-export function renderCardsView(root, state, uiState, onRerender, showToast) {
+export function renderCardsView(root, state, subject, uiState, onRerender, showToast) {
+  const cards = subject.flashcards;
   const filter = uiState.cardFilter || 'all';
   const onlyUnknown = Boolean(uiState.cardOnlyUnknown);
 
-  let deck = FLASHCARDS.filter(c => {
-    if (filter === 'lecture' && c.source !== 'lecture') return false;
-    if (filter === 'extra' && c.source !== 'extra') return false;
+  let deck = cards.filter(c => {
+    if (subject.hasScopeFilter) {
+      if (filter === 'lecture' && c.source !== 'lecture') return false;
+      if (filter === 'extra' && c.source !== 'extra') return false;
+    } else if (filter !== 'all' && c.moduleId !== filter) {
+      return false;
+    }
     if (onlyUnknown && state.knownCards.includes(c.id)) return false;
     return true;
   });
 
-  // Сохраняем перемешанный порядок для текущего фильтра
-  const deckSignature = `${filter}:${onlyUnknown}:${deck.length}`;
+  const deckSignature = `${subject.id}:${filter}:${onlyUnknown}:${deck.length}`;
   if (!uiState.cardOrder || uiState.cardDeckSig !== deckSignature) {
     uiState.cardOrder = deck.map(c => c.id);
     uiState.cardDeckSig = deckSignature;
@@ -236,13 +340,27 @@ export function renderCardsView(root, state, uiState, onRerender, showToast) {
   }
 
   const card = orderedDeck[uiState.cardIndex];
-  const knownCount = FLASHCARDS.filter(c => state.knownCards.includes(c.id)).length;
+  const knownCount = cards.filter(c => state.knownCards.includes(c.id)).length;
+
+  const filterButtonsHtml = subject.hasScopeFilter
+    ? `
+      <button class="subtab ${filter === 'all' ? 'is-active' : ''}" data-cfilter="all" type="button">Все (${cards.length})</button>
+      <button class="subtab ${filter === 'lecture' ? 'is-active' : ''}" data-cfilter="lecture" type="button">Только конспект (${cards.filter(c => c.source === 'lecture').length})</button>
+      <button class="subtab ${filter === 'extra' ? 'is-active' : ''}" data-cfilter="extra" type="button">Доп. классика (${cards.filter(c => c.source === 'extra').length})</button>
+    `
+    : `
+      <button class="subtab ${filter === 'all' ? 'is-active' : ''}" data-cfilter="all" type="button">Все (${cards.length})</button>
+      ${subject.modules.map(m => {
+        const cnt = cards.filter(c => c.moduleId === m.id).length;
+        return `<button class="subtab ${filter === m.id ? 'is-active' : ''}" data-cfilter="${esc(m.id)}" type="button">${esc(m.short.split(' · ')[0])} (${cnt})</button>`;
+      }).join('')}
+    `;
 
   root.innerHTML = `
     <div class="section-header" style="margin-top:0;">
       <div>
         <h1 class="section-title" style="font-size:26px;">Карточки для запоминания</h1>
-        <p class="section-hint" style="margin:4px 0 0;">Освоено карточек: ${knownCount} из ${FLASHCARDS.length} · Нажмите на карточку или <kbd>Пробел</kbd>, чтобы перевернуть</p>
+        <p class="section-hint" style="margin:4px 0 0;">Освоено карточек: ${knownCount} из ${cards.length} · Нажмите на карточку или <kbd>Пробел</kbd>, чтобы перевернуть</p>
       </div>
       <div class="mini-actions">
         <button class="link-btn" id="cards-shuffle" type="button">🔀 Перемешать колоду</button>
@@ -251,9 +369,7 @@ export function renderCardsView(root, state, uiState, onRerender, showToast) {
     </div>
 
     <div class="subtabs">
-      <button class="subtab ${filter === 'all' ? 'is-active' : ''}" data-cfilter="all" type="button">Все (${FLASHCARDS.length})</button>
-      <button class="subtab ${filter === 'lecture' ? 'is-active' : ''}" data-cfilter="lecture" type="button">Только конспект (${FLASHCARDS.filter(c => c.source === 'lecture').length})</button>
-      <button class="subtab ${filter === 'extra' ? 'is-active' : ''}" data-cfilter="extra" type="button">Доп. классика (${FLASHCARDS.filter(c => c.source === 'extra').length})</button>
+      ${filterButtonsHtml}
       <label class="toggle-check" style="margin-left:auto;">
         <input type="checkbox" id="cards-only-unknown" ${onlyUnknown ? 'checked' : ''}>
         <span>Только невыученные</span>
@@ -336,7 +452,7 @@ export function renderCardsView(root, state, uiState, onRerender, showToast) {
   if (resetBtn) {
     resetBtn.addEventListener('click', () => {
       state.knownCards = [];
-      saveState(state);
+      saveState(state, subject);
       uiState.cardDeckSig = null;
       showToast('Отметки карточек сброшены');
       onRerender();
@@ -374,7 +490,7 @@ export function renderCardsView(root, state, uiState, onRerender, showToast) {
     root.querySelector('#card-know')?.addEventListener('click', () => {
       if (!state.knownCards.includes(card.id)) {
         state.knownCards.push(card.id);
-        saveState(state);
+        saveState(state, subject);
       }
       if (onlyUnknown) {
         uiState.cardDeckSig = null;
@@ -386,7 +502,7 @@ export function renderCardsView(root, state, uiState, onRerender, showToast) {
     });
     root.querySelector('#card-repeat')?.addEventListener('click', () => {
       state.knownCards = state.knownCards.filter(id => id !== card.id);
-      saveState(state);
+      saveState(state, subject);
       uiState.cardIndex = (uiState.cardIndex + 1) % orderedDeck.length;
       uiState.cardFlipped = false;
       onRerender();

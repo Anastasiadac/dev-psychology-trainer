@@ -1,6 +1,5 @@
-// Вкладка «Мой прогресс»: аналитика по модулям, слабые темы, закладки, история и бэкап прогресса.
+// Вкладка «Мой прогресс» (мультипредметная: отдельная статистика для каждого предмета)
 
-import { ALL_QUESTIONS, MODULES } from './data/index.js';
 import {
   defaultState,
   saveState,
@@ -25,22 +24,22 @@ function formatDuration(sec) {
   return m > 0 ? `${m} мин ${s} с` : `${s} с`;
 }
 
-export function renderProgressView(root, state, actions) {
+export function renderProgressView(root, state, subject, actions) {
   const { startSession, onStateReset, onRerender, showToast } = actions;
-  const summary = getMasterySummary(state);
-  const weakList = getWeakConcepts(state);
+  const summary = getMasterySummary(state, subject);
+  const weakList = getWeakConcepts(state, subject);
   const accuracy = state.totalAnswered > 0
     ? Math.round((state.totalCorrect / state.totalAnswered) * 100)
     : 0;
   const bookmarkedQuestions = state.bookmarks
-    .map(id => ALL_QUESTIONS.find(q => q.id === id))
+    .map(id => subject.questions.find(q => q.id === id))
     .filter(Boolean);
 
   root.innerHTML = `
     <div class="section-header" style="margin-top:0;">
       <div>
-        <h1 class="section-title" style="font-size:26px;">Мой прогресс подготовки</h1>
-        <p class="section-hint" style="margin:4px 0 0;">Тренажёр отслеживает каждый концепт и подбирает новые формулировки для повторения сложных тем</p>
+        <h1 class="section-title" style="font-size:26px;">Мой прогресс · ${esc(subject.tabLabel)}</h1>
+        <p class="section-hint" style="margin:4px 0 0;">Прогресс по каждому предмету хранится отдельно в вашем браузере</p>
       </div>
       <div class="mini-actions">
         <button class="link-btn" id="btn-export-progress" type="button">⬇ Скачать резервную копию</button>
@@ -77,8 +76,8 @@ export function renderProgressView(root, state, actions) {
     </div>
 
     <div class="module-progress-list">
-      ${MODULES.map(m => {
-        const mp = getModuleProgress(state, m.id);
+      ${subject.modules.map(m => {
+        const mp = getModuleProgress(state, subject, m.id);
         return `
           <div class="mp-card">
             <div class="mp-top">
@@ -86,7 +85,7 @@ export function renderProgressView(root, state, actions) {
                 <span class="mod-tag ${m.section === 'extra' ? 'is-extra' : ''}">${esc(m.short)}</span>
                 <div class="mod-title" style="margin-top:6px;">${esc(m.title)}</div>
               </div>
-              <button class="link-btn" data-train-mod="${m.id}" type="button">Тренировать →</button>
+              <button class="link-btn" data-train-mod="${esc(m.id)}" type="button">Тренировать →</button>
             </div>
             <div class="mod-meta">
               <span>Освоено ${mp.masteredConcepts} из ${mp.totalConcepts} тем</span>
@@ -106,7 +105,7 @@ export function renderProgressView(root, state, actions) {
     ${weakList.length > 0 ? `
       <div class="weak-list" style="margin-bottom:26px;">
         ${weakList.slice(0, 12).map(w => {
-          const mod = getModuleMeta(w.moduleId);
+          const mod = getModuleMeta(subject, w.moduleId);
           return `
             <div class="weak-item">
               <div style="flex:1;min-width:220px;">
@@ -148,7 +147,7 @@ export function renderProgressView(root, state, actions) {
       </div>
     ` : `
       <div class="builder-card" style="margin-bottom:26px;padding:18px 20px;">
-        <span class="section-hint">Во время теста нажимайте «☆ В закладки» на сложных вопросах, чтобы быстро возвращаться к ним перед зачётом.</span>
+        <span class="section-hint">Во время теста нажимайте «☆ В закладки» на сложных вопросах, чтобы быстро возвращаться к ним перед экзаменом.</span>
       </div>
     `}
 
@@ -195,7 +194,7 @@ export function renderProgressView(root, state, actions) {
   root.querySelectorAll('[data-train-mod]').forEach(btn => {
     btn.addEventListener('click', () => {
       const modId = btn.dataset.trainMod;
-      const mod = getModuleMeta(modId);
+      const mod = getModuleMeta(subject, modId);
       startSession({
         scope: 'all',
         moduleIds: [modId],
@@ -244,7 +243,7 @@ export function renderProgressView(root, state, actions) {
 
   root.querySelectorAll('[data-unbookmark]').forEach(btn => {
     btn.addEventListener('click', () => {
-      toggleBookmark(state, btn.dataset.unbookmark);
+      toggleBookmark(state, subject, btn.dataset.unbookmark);
       showToast('Убрано из закладок');
       onRerender();
     });
@@ -255,7 +254,7 @@ export function renderProgressView(root, state, actions) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `dev-psych-progress-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `${subject.backupPrefix}-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Резервная копия прогресса сохранена');
@@ -272,7 +271,7 @@ export function renderProgressView(root, state, actions) {
           throw new Error('invalid');
         }
         const merged = { ...defaultState(), ...parsed };
-        saveState(merged);
+        saveState(merged, subject);
         onStateReset(merged);
         showToast('Прогресс успешно восстановлен');
       } catch {
@@ -283,10 +282,10 @@ export function renderProgressView(root, state, actions) {
   });
 
   root.querySelector('#btn-reset-progress')?.addEventListener('click', () => {
-    if (confirm('Сбросить всю историю ответов, освоенные темы и закладки?')) {
+    if (confirm(`Сбросить всю историю ответов, освоенные темы и закладки по предмету «${subject.tabLabel}»?`)) {
       const fresh = defaultState();
       fresh.theme = state.theme;
-      saveState(fresh);
+      saveState(fresh, subject);
       onStateReset(fresh);
       showToast('Прогресс сброшен');
     }
