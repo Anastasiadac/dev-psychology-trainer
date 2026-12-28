@@ -1,0 +1,16 @@
+{
+  "name": "Психология развития — Умный тренажёр",
+  "short_name": "Психология",
+  "description": "Интерактивный тренажёр с анти-повтором и разными формулировками для подготовки к зачёту по психологии развития и возрастной психологии",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F7F4EE",
+  "theme_color": "#1F6B54",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
